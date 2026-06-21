@@ -1,0 +1,182 @@
+# 📱 How to Build the LapService APK
+# Complete step-by-step guide — no experience needed
+
+===========================================================
+ WHAT YOU NEED TO INSTALL (one time only)
+===========================================================
+
+1. Node.js v22+
+   Download: https://nodejs.org  (click the LTS green button)
+   Install: click Next through everything, keep all defaults
+
+2. Android Studio
+   Download: https://developer.android.com/studio
+   Install: click Next through everything, keep all defaults
+   NOTE: This also installs Java JDK automatically. No separate download needed.
+
+3. That is it. Nothing else.
+
+===========================================================
+ PART 1 — FIRST TIME SETUP (do this once)
+===========================================================
+
+STEP 1: Open a terminal / command prompt
+  Windows → press Windows key, type "cmd", press Enter
+  Mac     → press Cmd+Space, type "Terminal", press Enter
+
+STEP 2: Go to the project folder
+  Type this and press Enter (change the path to where you extracted the zip):
+
+  Windows:
+    cd C:\Users\YourName\Desktop\lapservice-v3-apk
+
+  Mac:
+    cd /Users/YourName/Desktop/lapservice-v3-apk
+
+STEP 3: Install dependencies
+  Type this and press Enter:
+
+    npm install
+
+  Wait for it to finish (about 1-2 minutes). You will see a progress bar.
+
+STEP 4: Build the app
+  Type this and press Enter:
+
+    npm run build
+
+  You should see: ✓ built in Xs
+
+STEP 5: Sync to Android project
+  Type this and press Enter:
+
+    npx cap sync android
+
+  You should see: [info] Sync finished
+
+===========================================================
+ PART 2 — BUILD THE APK IN ANDROID STUDIO
+===========================================================
+
+STEP 6: Open the Android project in Android Studio
+  Type this and press Enter:
+
+    npx cap open android
+
+  Android Studio will open automatically showing the project.
+
+STEP 7: Wait for Android Studio to finish loading
+  You will see a progress bar at the bottom of Android Studio.
+  Wait until it says "Gradle sync finished" or the bar disappears.
+  This takes 3-10 minutes the FIRST time (it downloads build tools).
+  After the first time it is much faster.
+
+STEP 8: Build the APK
+  In Android Studio, click the menu at the top:
+
+    Build → Build Bundle(s) / APK(s) → Build APK(s)
+
+  Wait for the build to finish (1-3 minutes).
+
+STEP 9: Find the APK file
+  When done, a notification pops up in the BOTTOM RIGHT corner saying:
+    "APK(s) generated successfully"
+
+  Click the "locate" link in that notification.
+  A file explorer window opens showing the APK file called:
+    app-debug.apk
+
+  That is your APK! Copy it to your Desktop for easy access.
+
+  Default location if you can't find it:
+  Windows: lapservice-v3-apk\android\app\build\outputs\apk\debug\app-debug.apk
+  Mac:     lapservice-v3-apk/android/app/build/outputs/apk/debug/app-debug.apk
+
+===========================================================
+ PART 3 — INSTALL APK ON YOUR ANDROID PHONE
+===========================================================
+
+METHOD A: Send via WhatsApp (easiest)
+  1. Open WhatsApp on your PC
+  2. Open your own chat (Saved Messages / your own number)
+  3. Attach and send the app-debug.apk file
+  4. On your phone, open WhatsApp and tap the file
+  5. Tap Install
+
+METHOD B: Send via Google Drive
+  1. Upload app-debug.apk to your Google Drive
+  2. On your phone, open Google Drive
+  3. Tap the APK file → Download
+  4. Open the downloaded file → Install
+
+METHOD C: USB Cable
+  1. Connect phone to PC with USB cable
+  2. On phone, tap "File Transfer" mode
+  3. Copy app-debug.apk to your phone's Downloads folder
+  4. On phone, open Files app → Downloads → tap the APK
+
+----- Allow installation from unknown sources -----
+When you tap Install, Android may show:
+  "Install blocked — For your security, your phone is not
+   allowed to install unknown apps"
+
+To fix this:
+  Android 8 and above:
+    Tap "Settings" in that popup
+    Turn ON "Allow from this source"
+    Go back and tap Install again
+
+  Samsung phones:
+    Settings → Biometrics and Security → Install Unknown Apps
+    Find your file manager or WhatsApp → turn it ON
+
+===========================================================
+ PART 4 — WHEN YOU UPDATE THE APP (future updates)
+===========================================================
+
+Whenever you change the code and want a new APK:
+
+  1. Make your code changes in src/ folder
+  2. Run these 2 commands:
+       npm run build
+       npx cap sync android
+  3. In Android Studio: Build → Build APK(s)
+  4. New APK is generated — send to phone and install over old one
+  5. Your data is NOT lost — it stays in phone storage
+
+===========================================================
+ TROUBLESHOOTING
+===========================================================
+
+Problem: "npm is not recognized"
+Fix: Node.js is not installed. Download from https://nodejs.org
+
+Problem: Android Studio shows "SDK not found"
+Fix: Open Android Studio → Tools → SDK Manager → tick Android 13 → Apply
+
+Problem: "Gradle sync failed"
+Fix: Check your internet connection. Android Studio downloads tools automatically.
+     Try: File → Sync Project with Gradle Files
+
+Problem: Phone says "App not installed"
+Fix: Uninstall the old version first, then install the new APK
+
+Problem: App installs but shows blank white screen
+Fix: Run:  npx cap sync android   then rebuild the APK
+
+===========================================================
+ QUICK REFERENCE — COMMANDS YOU WILL USE
+===========================================================
+
+First time only:
+  npm install
+
+Every time you update the app:
+  npm run build
+  npx cap sync android
+
+Open Android Studio:
+  npx cap open android
+
+Then in Android Studio:
+  Build → Build APK(s) → locate → copy app-debug.apk
