@@ -1,49 +1,34 @@
 // ============================================================
-//  db.js — Firebase Firestore Database Layer
+//  db.js — Firebase Firestore Database Layer (Multi-tenant)
+//  Each shop's data lives under /shops/{uid}/services/{id}
+//  Completely isolated per shop. Real-time sync per shop.
 // ============================================================
-
-import { initializeApp, getApps }  from 'firebase/app';
 import {
-  getFirestore, collection, doc, setDoc, updateDoc,
-  deleteDoc, getDocs, getDoc, onSnapshot, query, orderBy,
-  serverTimestamp, enableNetwork, disableNetwork,
+  collection, doc, setDoc, updateDoc, deleteDoc,
+  getDocs, getDoc, onSnapshot, query, orderBy, serverTimestamp,
 } from 'firebase/firestore';
+import { getDB, isFirebaseConfigured } from './firebase';
 
-const FIREBASE_CONFIG = {
-  apiKey:            'AIzaSyBoiq6E0OdEqLU-n5wmFssJlYjl0nbpwLw',
-  authDomain:        'lapservice-8c039.firebaseapp.com',
-  projectId:         'lapservice-8c039',
-  storageBucket:     'lapservice-8c039.firebasestorage.app',
-  messagingSenderId: '550597984129',
-  appId:             '1:550597984129:web:0ddf6cd1ec0080597ff280',
-};
+export { isFirebaseConfigured };
 
-// ── Init — safe against double-init (React strict mode) ──────────────────────
-function getDB() {
-  const app = getApps().length ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
-  return getFirestore(app);
-}
-
-const COLL        = 'services';
-const servicesCol = () => collection(getDB(), COLL);
-const serviceDoc  = (id) => doc(getDB(), COLL, id);
+const servicesCol = (uid) => collection(getDB(), 'shops', uid, 'services');
+const serviceDoc  = (uid, id) => doc(getDB(), 'shops', uid, 'services', id);
 
 // ── CRUD ──────────────────────────────────────────────────────────────────────
-export async function getAllServices() {
-  const snap = await getDocs(query(servicesCol(), orderBy('created_at', 'desc')));
+export async function getAllServices(uid) {
+  const snap = await getDocs(query(servicesCol(uid), orderBy('created_at', 'desc')));
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 }
 
-export async function getService(id) {
-  const snap = await getDoc(serviceDoc(id));
+export async function getService(uid, id) {
+  const snap = await getDoc(serviceDoc(uid, id));
   return snap.exists() ? { id: snap.id, ...snap.data() } : null;
 }
 
-export async function createService(svc) {
+export async function createService(uid, svc) {
   const { id, ...rest } = svc;
-  await setDoc(serviceDoc(id), {
-    ...rest,
-    id,
+  await setDoc(serviceDoc(uid, id), {
+    ...rest, id,
     created_at:     serverTimestamp(),
     wa_intake_sent: 0,
     wa_ready_sent:  0,
@@ -51,25 +36,21 @@ export async function createService(svc) {
   return id;
 }
 
-export async function updateService(id, fields) {
-  await updateDoc(serviceDoc(id), fields);
+export async function updateService(uid, id, fields) {
+  await updateDoc(serviceDoc(uid, id), fields);
 }
 
-export async function deleteService(id) {
-  await deleteDoc(serviceDoc(id));
+export async function deleteService(uid, id) {
+  await deleteDoc(serviceDoc(uid, id));
 }
 
-// ── Real-time listener ────────────────────────────────────────────────────────
-export function subscribeToServices(callback, onError) {
-  const q = query(servicesCol(), orderBy('created_at', 'desc'));
+// ── Real-time listener (scoped to this shop only) ─────────────────────────────
+export function subscribeToServices(uid, callback, onError) {
+  const q = query(servicesCol(uid), orderBy('created_at', 'desc'));
   return onSnapshot(
     q,
-    { includeMetadataChanges: false },
     snap => callback(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
-    err  => {
-      console.error('[Firebase] onSnapshot error:', err.code, err.message);
-      if (onError) onError(err);
-    }
+    err  => { console.error('[Firebase] onSnapshot error:', err.code, err.message); if (onError) onError(err); }
   );
 }
 
@@ -86,45 +67,53 @@ export function computeStats(services) {
   services.forEach(s => { if (s.type) typeMap[s.type] = (typeMap[s.type] || 0) + 1; });
   const byType = Object.entries(typeMap).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([type,c])=>({type,c}));
   const monthServices = services.filter(s => s.date && s.date.startsWith(ym));
+
+  // Month-wise breakdown (for Excel export / monthly comparison)
+  const monthMap = {};
+  services.forEach(s => {
+    if (!s.date) return;
+    const m = s.date.slice(0, 7);
+    if (!monthMap[m]) monthMap[m] = { month: m, count: 0, revenue: 0 };
+    monthMap[m].count += 1;
+    monthMap[m].revenue += (s.final > 0 ? s.final : (s.estimate || 0));
+  });
+  const byMonth = Object.values(monthMap).sort((a, b) => b.month.localeCompare(a.month));
+
   return {
-    total, revenue, byStatus, byType,
+    total, revenue, byStatus, byType, byMonth,
     monthTotal: monthServices.length,
     monthRev:   monthServices.reduce((a,s) => a + (s.final > 0 ? s.final : (s.estimate||0)), 0),
   };
 }
 
-export async function getStats() { return computeStats(await getAllServices()); }
+export async function getStats(uid) { return computeStats(await getAllServices(uid)); }
 
 // ── Export / Import ───────────────────────────────────────────────────────────
-export async function exportJSON() {
-  const services = await getAllServices();
+export async function exportJSON(uid) {
+  const services = await getAllServices(uid);
   const clean = services.map(s => ({
     ...s,
     created_at: s.created_at?.toDate?.().toISOString() ?? s.created_at ?? new Date().toISOString(),
   }));
-  return JSON.stringify({ version: 1, exported_at: new Date().toISOString(), services: clean }, null, 2);
+  return JSON.stringify({ version: 2, exported_at: new Date().toISOString(), services: clean }, null, 2);
 }
 
-export async function importJSON(jsonStr) {
+export async function importJSON(uid, jsonStr) {
   const data     = JSON.parse(jsonStr);
   const services = data.services || data;
   await Promise.all(services.map(svc =>
-    setDoc(doc(getDB(), COLL, svc.id), { ...svc, created_at: svc.created_at || new Date().toISOString() })
+    setDoc(serviceDoc(uid, svc.id), { ...svc, created_at: svc.created_at || new Date().toISOString() })
   ));
   return services.length;
 }
 
-export async function exportCSV() {
-  const services = await getAllServices();
-  const headers  = ['id','jobId','name','phone','brand','model','serial','issue','type','estimate','final','notes','date','status','wa_intake_sent','wa_ready_sent','created_at'];
+export async function exportCSV(uid) {
+  const services = await getAllServices(uid);
+  const headers  = ['id','jobId','name','phone','deviceType','brand','model','serial','issue','type','partsReplaced','workDone','estimate','final','notes','date','status','wa_intake_sent','wa_ready_sent','created_at'];
   const escape   = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows     = services.map(s => headers.map(h => {
     const val = h === 'created_at' ? (s.created_at?.toDate?.().toISOString() ?? s.created_at) : s[h];
     return escape(val);
   }).join(','));
   return [headers.join(','), ...rows].join('\n');
-}
-
-export function isFirebaseConfigured() {
-  return !!FIREBASE_CONFIG.projectId;
 }

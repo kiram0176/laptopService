@@ -2,8 +2,9 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   getAllServices, getService, createService, updateService,
   deleteService, getStats, exportJSON, importJSON, exportCSV,
-  subscribeToServices, computeStats, isFirebaseConfigured,
+  subscribeToServices, computeStats,
 } from './db';
+import { isFirebaseConfigured } from './firebase';
 import { sendWA, WA_CONFIG } from './whatsapp';
 import {
   backupToDrive, restoreFromDrive, isDriveConfigured,
@@ -11,41 +12,18 @@ import {
   getLastBackupTime, getLastBackupStatus, onAutoBackupStatus,
   initAutoBackup, AUTO_BACKUP_INTERVAL_MS,
 } from './backup';
+import { generateExcelReport, generatePDFReport, getAvailableMonths, monthLabel } from './reports';
+import { getJobIdConfig, generateJobId } from './jobid';
+import { watchAuthState, getAccount, isSubscriptionActive, logOut } from './auth';
+import { initBackButton, removeBackButton } from './backButton';
+import AuthScreen           from './screens/AuthScreen';
+import SubscriptionBlocked  from './screens/SubscriptionBlocked';
+import AdminPanel           from './screens/AdminPanel';
+import ProfileSettings      from './screens/ProfileSettings';
 
-const uid   = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
-const today = () => new Date().toISOString().split('T')[0];
-const fmt   = (n) => Number(n || 0).toLocaleString('en-IN');
-
-// ── Job ID config (configurable prefix and start number) ──────────────────────
-const JOB_ID_CONFIG_KEY = 'jobIdConfig';
-
-function getJobIdConfig() {
-  try {
-    const saved = localStorage.getItem(JOB_ID_CONFIG_KEY);
-    if (saved) return JSON.parse(saved);
-  } catch {}
-  return { prefix: 'GPI-' + new Date().getFullYear(), startFrom: 1 };
-}
-
-function saveJobIdConfig(cfg) {
-  localStorage.setItem(JOB_ID_CONFIG_KEY, JSON.stringify(cfg));
-}
-
-// Generate next job ID by reading all existing job IDs from services
-function generateJobId(services, config) {
-  const { prefix, startFrom } = config;
-  // Find highest number used so far with this prefix
-  let maxNum = (startFrom || 1) - 1;
-  services.forEach(s => {
-    if (s.jobId && s.jobId.startsWith(prefix + '-')) {
-      const n = parseInt(s.jobId.split('-').pop(), 10);
-      if (!isNaN(n) && n > maxNum) maxNum = n;
-    }
-  });
-  const next = maxNum + 1;
-  const padded = String(next).padStart(5, '0');
-  return `${prefix}-${padded}`;
-}
+const uid_   = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
+const today  = () => new Date().toISOString().split('T')[0];
+const fmt    = (n) => Number(n || 0).toLocaleString('en-IN');
 
 const PROVIDER_LABELS = {
   wame:    { label: 'wa.me link',     color: '#25D366' },
@@ -81,7 +59,7 @@ function Toast({ msg }) {
   return <div className={`toast${msg ? ' show' : ''}`}>{msg}</div>;
 }
 
-function WAButton({ svc, type, isSent, toast }) {
+function WAButton({ uid, svc, type, isSent, toast }) {
   const [busy, setBusy] = useState(false);
   const label = type === 'intake' ? 'Send intake message' : 'Send ready for pickup';
 
@@ -90,7 +68,7 @@ function WAButton({ svc, type, isSent, toast }) {
     try {
       await sendWA(svc, type);
       const field = type === 'intake' ? 'wa_intake_sent' : 'wa_ready_sent';
-      await updateService(svc.id, { [field]: 1 });
+      await updateService(uid, svc.id, { [field]: 1 });
       toast(WA_CONFIG.provider === 'wame' ? 'Opening WhatsApp…' : '✅ Message sent!');
     } catch (e) {
       toast('Error: ' + e.message);
@@ -110,28 +88,29 @@ function WAButton({ svc, type, isSent, toast }) {
 }
 
 // ── HomeScreen ─────────────────────────────────────────────────────────────────
-function HomeScreen({ onAdd, onOpen, toast }) {
+function HomeScreen({ uid, onAdd, onOpen, onOpenProfile, toast }) {
   const [services, setServices] = useState([]);
   const [stats,    setStats]    = useState(null);
   const [loading,  setLoading]  = useState(true);
-  const [fireErr,  setFireErr]   = useState(null);
+  const [fireErr,  setFireErr]  = useState(null);
   const [tab,      setTab]      = useState(0);
   const fbError = !isFirebaseConfigured();
 
   useEffect(() => {
     if (fbError) { setLoading(false); return; }
     const unsub = subscribeToServices(
+      uid,
       svcs => { setServices(svcs); setStats(computeStats(svcs)); setLoading(false); },
       err  => { setLoading(false); setFireErr(err.code + ': ' + err.message); }
     );
     return () => unsub();
-  }, []);
+  }, [uid]);
 
   return (
     <>
       <div className="header">
         <i className="ti ti-device-laptop" style={{ fontSize: 22, color: 'var(--accent)' }} aria-hidden="true" />
-        <h2>LapService</h2>
+        <h2 onClick={onOpenProfile} style={{ cursor: 'pointer' }}>LapService</h2>
         <ProviderTag />
         <button className="header-action" onClick={onAdd}>+ New</button>
       </div>
@@ -139,9 +118,12 @@ function HomeScreen({ onAdd, onOpen, toast }) {
       {fbError && (
         <div style={{ margin: '12px 12px 0', background: '#FFF3CD', border: '1px solid #FFEEBA', borderRadius: 10, padding: '10px 14px' }}>
           <div style={{ fontSize: 13, fontWeight: 600, color: '#856404', marginBottom: 4 }}>⚠️ Firebase not configured</div>
-          <div style={{ fontSize: 12, color: '#856404', lineHeight: 1.5 }}>
-            Open <code style={{ background: '#fff', padding: '0 4px', borderRadius: 3 }}>src/db.js</code> and paste your Firebase config to enable real-time sync.
-          </div>
+        </div>
+      )}
+      {fireErr && (
+        <div style={{ margin: '12px 12px 0', background: '#FDECEA', border: '1px solid #F5C6CB', borderRadius: 10, padding: '12px 14px' }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: '#A32D2D', marginBottom: 6 }}>⚠️ Firebase connection failed</div>
+          <div style={{ fontSize: 12, color: '#A32D2D', lineHeight: 1.5 }}>{fireErr}</div>
         </div>
       )}
 
@@ -170,16 +152,6 @@ function HomeScreen({ onAdd, onOpen, toast }) {
             {!loading && !fbError && <span style={{ fontSize: 10, color: '#1D9E75', marginLeft: 6, fontWeight: 600 }}>● live</span>}
           </div>
           {loading && !fireErr && <div className="loading">Connecting to Firebase…</div>}
-          {fireErr && (
-            <div style={{ margin: '16px 12px', background: '#FDECEA', border: '1px solid #F5C6CB', borderRadius: 10, padding: '12px 14px' }}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: '#A32D2D', marginBottom: 6 }}>⚠️ Firebase connection failed</div>
-              <div style={{ fontSize: 12, color: '#A32D2D', lineHeight: 1.5, marginBottom: 10 }}>{fireErr}</div>
-              <div style={{ fontSize: 12, color: '#555', lineHeight: 1.6 }}>
-                Fix: Go to <strong>Firebase Console → Firestore Database → Rules</strong> and set:<br/>
-                <code style={{ background: '#fff', padding: '2px 6px', borderRadius: 3, fontSize: 11 }}>allow read, write: if true;</code>
-              </div>
-            </div>
-          )}
           {!loading && services.length === 0 && !fbError && (
             <div className="empty-state">
               <i className="ti ti-tool" aria-hidden="true" />
@@ -194,7 +166,7 @@ function HomeScreen({ onAdd, onOpen, toast }) {
                     {s.jobId && <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, marginRight: 6 }}>{s.jobId}</span>}
                     {s.name}
                   </div>
-                  <div className="si-model">{s.brand} {s.model}</div>
+                  <div className="si-model">{s.deviceType ? s.deviceType + ' · ' : ''}{s.brand} {s.model}</div>
                 </div>
                 <Badge status={s.status} />
               </div>
@@ -210,9 +182,9 @@ function HomeScreen({ onAdd, onOpen, toast }) {
           ))}
         </div>
       ) : tab === 1 ? (
-        <SummaryTab stats={stats} loading={loading} fbError={fbError} />
+        <SummaryTab uid={uid} stats={stats} services={services} loading={loading} fbError={fbError} toast={toast} />
       ) : (
-        <BackupTab toast={toast} />
+        <BackupTab uid={uid} toast={toast} />
       )}
 
       <nav className="bottom-nav">
@@ -231,7 +203,24 @@ function HomeScreen({ onAdd, onOpen, toast }) {
 }
 
 // ── SummaryTab ────────────────────────────────────────────────────────────────
-function SummaryTab({ stats, loading, fbError }) {
+function SummaryTab({ uid, stats, services, loading, fbError, toast }) {
+  const [selMonth, setSelMonth] = useState(null);
+  const months = getAvailableMonths(services);
+  const activeMonth = selMonth || months[0] || today().slice(0, 7);
+
+  const shopProfile = (() => {
+    try { return JSON.parse(localStorage.getItem('shopProfile') || '{}'); } catch { return {}; }
+  })();
+
+  const handleExcel = () => {
+    try { generateExcelReport(services, activeMonth, shopProfile); toast('Excel report downloaded!'); }
+    catch (e) { toast('Error: ' + e.message); }
+  };
+  const handlePDF = () => {
+    try { generatePDFReport(services, activeMonth, shopProfile); toast('PDF report downloaded!'); }
+    catch (e) { toast('Error: ' + e.message); }
+  };
+
   if (fbError) return (
     <div className="scroll-area" style={{ paddingBottom: 70, paddingTop: 40, textAlign: 'center', color: '#856404' }}>
       <i className="ti ti-alert-triangle" style={{ fontSize: 36 }} aria-hidden="true" />
@@ -250,6 +239,29 @@ function SummaryTab({ stats, loading, fbError }) {
         <div className="stat-card"><div className="stat-label">All time</div><div className="stat-val">{stats.total}</div></div>
         <div className="stat-card"><div className="stat-label">Total revenue</div><div className="stat-val" style={{ fontSize: 18 }}>₹{fmt(stats.revenue)}</div></div>
       </div>
+
+      {months.length > 0 && (
+        <>
+          <div className="section-title">Download report</div>
+          <div className="card">
+            <div className="form-group">
+              <label className="form-label">Select month</label>
+              <select value={activeMonth} onChange={e => setSelMonth(e.target.value)}>
+                {months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}
+              </select>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn btn-primary" onClick={handleExcel} style={{ flex: 1 }}>
+                <i className="ti ti-file-spreadsheet" aria-hidden="true" /> Excel
+              </button>
+              <button className="btn btn-secondary" onClick={handlePDF} style={{ flex: 1 }}>
+                <i className="ti ti-file-type-pdf" aria-hidden="true" /> PDF
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
       <div className="section-title">By status</div>
       <div className="card">
         {['received','in-progress','completed','delivered'].map(st => (
@@ -275,7 +287,7 @@ function SummaryTab({ stats, loading, fbError }) {
 }
 
 // ── BackupTab ─────────────────────────────────────────────────────────────────
-function BackupTab({ toast }) {
+function BackupTab({ uid, toast }) {
   const [busy,       setBusy]       = useState('');
   const [autoOn,     setAutoOn]     = useState(isAutoBackupEnabled);
   const [lastTime,   setLastTime]   = useState(getLastBackupTime);
@@ -306,7 +318,7 @@ function BackupTab({ toast }) {
   const handleToggleAuto = () => {
     if (!isDriveConfigured()) { toast('Set up Google Drive first. See backup.js for instructions.'); return; }
     if (autoOn) { stopAutoBackup(); setAutoOn(false); toast('Auto-backup stopped'); }
-    else { startAutoBackup(exportJSON); setAutoOn(true); toast(`Auto-backup started — every ${intervalMin} minutes`); }
+    else { startAutoBackup(() => exportJSON(uid)); setAutoOn(true); toast(`Auto-backup started — every ${intervalMin} minutes`); }
   };
 
   const downloadFile = (content, filename, mime) => {
@@ -319,7 +331,7 @@ function BackupTab({ toast }) {
     if (!isDriveConfigured()) { toast('Google Drive not configured. See backup.js.'); return; }
     setBusy('drive');
     try {
-      const result = await backupToDrive(await exportJSON());
+      const result = await backupToDrive(await exportJSON(uid));
       setLastTime(getLastBackupTime()); setLastStatus('ok');
       toast(result.isUpdate ? '✅ Drive backup updated!' : '✅ Backup saved to Drive!');
     } catch (e) { toast('Drive error: ' + e.message); }
@@ -330,20 +342,20 @@ function BackupTab({ toast }) {
     if (!isDriveConfigured()) { toast('Google Drive not configured.'); return; }
     if (!window.confirm('Merge Drive backup into current data?')) return;
     setBusy('restore-drive');
-    try { const { json } = await restoreFromDrive(); await importJSON(json); toast('✅ Restored from Drive!'); }
+    try { const { json } = await restoreFromDrive(); await importJSON(uid, json); toast('✅ Restored from Drive!'); }
     catch (e) { toast('Restore error: ' + e.message); }
     setBusy('');
   };
 
   const handleExportJSON = async () => {
     setBusy('json');
-    downloadFile(await exportJSON(), `lapservice-backup-${today()}.json`, 'application/json');
+    downloadFile(await exportJSON(uid), `lapservice-backup-${today()}.json`, 'application/json');
     setBusy(''); toast('JSON backup downloaded!');
   };
 
   const handleExportCSV = async () => {
     setBusy('csv');
-    downloadFile(await exportCSV(), `lapservice-export-${today()}.csv`, 'text/csv');
+    downloadFile(await exportCSV(uid), `lapservice-export-${today()}.csv`, 'text/csv');
     setBusy(''); toast('CSV exported!');
   };
 
@@ -351,7 +363,7 @@ function BackupTab({ toast }) {
     const file = e.target.files[0]; if (!file) return;
     if (!window.confirm('Merge this backup into current data?')) return;
     setBusy('restore-file');
-    try { await importJSON(await file.text()); toast('✅ Restored!'); }
+    try { await importJSON(uid, await file.text()); toast('✅ Restored!'); }
     catch (err) { toast('Restore failed: ' + err.message); }
     setBusy(''); e.target.value = '';
   };
@@ -411,35 +423,23 @@ function BackupTab({ toast }) {
 }
 
 // ── AddScreen ─────────────────────────────────────────────────────────────────
-function AddScreen({ onBack, onSaved, toast }) {
+function AddScreen({ uid, onBack, onSaved, toast }) {
   const [allServices, setAllServices] = useState([]);
-  const [jobIdCfg,    setJobIdCfg]    = useState(getJobIdConfig());
-  const [showCfg,     setShowCfg]     = useState(false);
-  const [cfgPrefix,   setCfgPrefix]   = useState(jobIdCfg.prefix);
-  const [cfgStart,    setCfgStart]    = useState(jobIdCfg.startFrom);
+  const [jobIdCfg]    = useState(getJobIdConfig());
   const [form, setForm] = useState({
-    name: '', phone: '', brand: '', model: '', serial: '',
+    name: '', phone: '', deviceType: '', brand: '', model: '', serial: '',
     issue: '', type: 'Hardware repair', estimate: '', notes: '', date: today(),
   });
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
-  // Load services once for job ID generation
   useEffect(() => {
     if (!isFirebaseConfigured()) return;
-    const unsub = subscribeToServices(svcs => setAllServices(svcs));
+    const unsub = subscribeToServices(uid, svcs => setAllServices(svcs));
     return () => unsub();
-  }, []);
+  }, [uid]);
 
   const nextJobId = generateJobId(allServices, jobIdCfg);
-
-  const handleSaveConfig = () => {
-    const cfg = { prefix: cfgPrefix || ('GPI-' + new Date().getFullYear()), startFrom: parseInt(cfgStart) || 1 };
-    saveJobIdConfig(cfg);
-    setJobIdCfg(cfg);
-    setShowCfg(false);
-    toast('Job ID settings saved!');
-  };
 
   const handleSave = async () => {
     if (!form.name || !form.phone || !form.brand || !form.issue) {
@@ -447,11 +447,11 @@ function AddScreen({ onBack, onSaved, toast }) {
     }
     setSaving(true);
     const jobId = generateJobId(allServices, jobIdCfg);
-    const svc = { id: uid(), jobId, ...form, estimate: parseFloat(form.estimate) || 0, final: 0, status: 'received' };
-    await createService(svc);
+    const svc = { id: uid_(), jobId, ...form, estimate: parseFloat(form.estimate) || 0, final: 0, status: 'received' };
+    await createService(uid, svc);
     try {
       await sendWA(svc, 'intake');
-      await updateService(svc.id, { wa_intake_sent: 1 });
+      await updateService(uid, svc.id, { wa_intake_sent: 1 });
       toast(WA_CONFIG.provider === 'wame' ? 'Saved! Opening WhatsApp…' : 'Saved! Intake message sent.');
     } catch (e) {
       toast('Saved! (WA: ' + e.message + ')');
@@ -470,48 +470,28 @@ function AddScreen({ onBack, onSaved, toast }) {
       </div>
       <div className="scroll-area" style={{ paddingBottom: 24, paddingTop: 12 }}>
 
-        {/* Job ID card */}
         <div className="card" style={{ margin: '0 0 10px', background: '#E1F5EE', border: '1px solid #9FE1CB' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontSize: 11, color: '#0F6E56', fontWeight: 600, marginBottom: 2 }}>Job ID (auto-generated)</div>
-              <div style={{ fontSize: 20, fontWeight: 700, color: '#0F6E56', letterSpacing: 1 }}>{nextJobId}</div>
-            </div>
-            <button onClick={() => setShowCfg(v => !v)} style={{ background: 'none', border: '1px solid #9FE1CB', borderRadius: 8, padding: '4px 10px', fontSize: 12, color: '#0F6E56', cursor: 'pointer' }}>
-              ⚙ Configure
-            </button>
-          </div>
-          {showCfg && (
-            <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid #9FE1CB' }}>
-              <div style={{ fontSize: 12, color: '#0F6E56', marginBottom: 8 }}>Customize Job ID format: <strong>PREFIX-00001</strong></div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label className="form-label">Prefix (e.g. GPI-2026)</label>
-                  <input value={cfgPrefix} onChange={e => setCfgPrefix(e.target.value)} placeholder="GPI-2026" />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Start from number</label>
-                  <input type="number" value={cfgStart} onChange={e => setCfgStart(e.target.value)} placeholder="1" min="1" />
-                </div>
-              </div>
-              <div style={{ fontSize: 11, color: '#0F6E56', marginBottom: 8 }}>
-                Preview: <strong>{cfgPrefix || 'GPI-2026'}-{String(parseInt(cfgStart) || 1).padStart(5, '0')}</strong>
-              </div>
-              <button className="btn btn-primary" onClick={handleSaveConfig} style={{ fontSize: 13, padding: '6px 16px' }}>Save settings</button>
-            </div>
-          )}
+          <div style={{ fontSize: 11, color: '#0F6E56', fontWeight: 600, marginBottom: 2 }}>Job ID (auto-generated)</div>
+          <div style={{ fontSize: 20, fontWeight: 700, color: '#0F6E56', letterSpacing: 1 }}>{nextJobId}</div>
+          <div style={{ fontSize: 11, color: '#0F6E56', marginTop: 4 }}>Configure prefix in Profile → Job ID settings</div>
         </div>
 
         <div className="card" style={{ margin: '0 0 10px' }}>
           <div className="section-title" style={{ padding: 0, marginBottom: 12 }}>Customer details</div>
           <div className="form-group"><label className="form-label">Customer name *</label><input value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Ravi Kumar" /></div>
           <div className="form-group"><label className="form-label">WhatsApp number *</label><input value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="+91 98765 43210" /></div>
+        </div>
+
+        <div className="card" style={{ margin: '0 0 10px' }}>
+          <div className="section-title" style={{ padding: 0, marginBottom: 12 }}>Device details</div>
+          <div className="form-group"><label className="form-label">Device type</label><input value={form.deviceType} onChange={e => set('deviceType', e.target.value)} placeholder="Laptop, Desktop, Printer…" /></div>
           <div className="form-row">
-            <div className="form-group"><label className="form-label">Laptop brand *</label><input value={form.brand} onChange={e => set('brand', e.target.value)} placeholder="Dell, HP…" /></div>
-            <div className="form-group"><label className="form-label">Model</label><input value={form.model} onChange={e => set('model', e.target.value)} placeholder="Inspiron 15" /></div>
+            <div className="form-group"><label className="form-label">Device brand *</label><input value={form.brand} onChange={e => set('brand', e.target.value)} placeholder="Dell, HP…" /></div>
+            <div className="form-group"><label className="form-label">Device model</label><input value={form.model} onChange={e => set('model', e.target.value)} placeholder="Inspiron 15" /></div>
           </div>
           <div className="form-group"><label className="form-label">Serial / Tag no.</label><input value={form.serial} onChange={e => set('serial', e.target.value)} placeholder="Optional" /></div>
         </div>
+
         <div className="card" style={{ margin: '0 0 10px' }}>
           <div className="section-title" style={{ padding: 0, marginBottom: 12 }}>Issue & service details</div>
           <div className="form-group"><label className="form-label">Issue reported *</label><textarea value={form.issue} onChange={e => set('issue', e.target.value)} placeholder="Describe the problem…" rows={3} /></div>
@@ -536,28 +516,32 @@ function AddScreen({ onBack, onSaved, toast }) {
 }
 
 // ── DetailScreen ──────────────────────────────────────────────────────────────
-function DetailScreen({ id, onBack, onDeleted, toast }) {
+function DetailScreen({ uid, id, onBack, onDeleted, toast }) {
   const [svc,      setSvc]      = useState(null);
   const [finalAmt, setFinalAmt] = useState('');
+  const [parts,    setParts]    = useState('');
+  const [workDone, setWorkDone] = useState('');
 
   useEffect(() => {
     if (!isFirebaseConfigured()) return;
-    const unsub = subscribeToServices(services => {
+    const unsub = subscribeToServices(uid, services => {
       const found = services.find(s => s.id === id);
       if (found) {
         setSvc(found);
         setFinalAmt(prev => prev === '' ? (found.final > 0 ? String(found.final) : '') : prev);
+        setParts(prev => prev === '' ? (found.partsReplaced || '') : prev);
+        setWorkDone(prev => prev === '' ? (found.workDone || '') : prev);
       }
     });
     return () => unsub();
-  }, [id]);
+  }, [uid, id]);
 
-  const patch = async (fields) => { await updateService(id, fields); };
-  const handleFinal  = async () => { await patch({ final: parseFloat(finalAmt) || 0 }); toast('Amount updated!'); };
+  const patch = async (fields) => { await updateService(uid, id, fields); };
+  const handleFinal  = async () => { await patch({ final: parseFloat(finalAmt) || 0, partsReplaced: parts, workDone: workDone }); toast('Updated!'); };
   const handleStatus = async (e) => { await patch({ status: e.target.value }); toast('Status updated!'); };
   const handleDelete = async () => {
     if (!window.confirm('Delete this service entry?')) return;
-    await deleteService(id); toast('Entry deleted'); onDeleted();
+    await deleteService(uid, id); toast('Entry deleted'); onDeleted();
   };
 
   if (!svc) return <div className="loading">Loading…</div>;
@@ -584,7 +568,7 @@ function DetailScreen({ id, onBack, onDeleted, toast }) {
           <div className="section-title" style={{ padding: 0, marginBottom: 10 }}>Customer</div>
           <div className="detail-row"><span className="detail-key">Name</span><span className="detail-val">{svc.name}</span></div>
           <div className="detail-row"><span className="detail-key">WhatsApp</span><span className="detail-val" style={{ color: 'var(--accent)' }}>{svc.phone}</span></div>
-          <div className="detail-row"><span className="detail-key">Laptop</span><span className="detail-val">{svc.brand} {svc.model}</span></div>
+          <div className="detail-row"><span className="detail-key">Device</span><span className="detail-val">{svc.deviceType ? svc.deviceType + ' · ' : ''}{svc.brand} {svc.model}</span></div>
           {svc.serial && <div className="detail-row"><span className="detail-key">Serial</span><span className="detail-val">{svc.serial}</span></div>}
         </div>
 
@@ -604,6 +588,18 @@ function DetailScreen({ id, onBack, onDeleted, toast }) {
         </div>
 
         <div className="card">
+          <div className="section-title" style={{ padding: 0, marginBottom: 10 }}>Work done & parts replaced</div>
+          <div className="form-group">
+            <label className="form-label">Work done</label>
+            <textarea rows={2} value={workDone} onChange={e => setWorkDone(e.target.value)} placeholder="e.g. Replaced thermal paste, cleaned fan" />
+          </div>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label">Parts replaced</label>
+            <textarea rows={2} value={parts} onChange={e => setParts(e.target.value)} placeholder="e.g. Battery, Keyboard" />
+          </div>
+        </div>
+
+        <div className="card">
           <div className="section-title" style={{ padding: 0, marginBottom: 6 }}>Service amount</div>
           <div className="amount-big">₹{fmt(svc.final > 0 ? svc.final : svc.estimate)}</div>
           <div style={{ fontSize: 12, color: 'var(--text-hint)', marginBottom: 12 }}>{svc.final > 0 ? 'Final' : 'Estimated'} · Est. ₹{fmt(svc.estimate)}</div>
@@ -611,7 +607,7 @@ function DetailScreen({ id, onBack, onDeleted, toast }) {
             <label className="form-label">Update final amount (₹)</label>
             <input type="number" value={finalAmt} onChange={e => setFinalAmt(e.target.value)} placeholder="Enter final amount" />
           </div>
-          <button className="btn btn-primary" onClick={handleFinal}><i className="ti ti-check" aria-hidden="true" /> Update amount</button>
+          <button className="btn btn-primary" onClick={handleFinal}><i className="ti ti-check" aria-hidden="true" /> Save updates</button>
         </div>
 
         <div className="card">
@@ -626,8 +622,8 @@ function DetailScreen({ id, onBack, onDeleted, toast }) {
 
         <div className="section-title" style={{ marginTop: 4 }}>WhatsApp messages</div>
         <div style={{ padding: '0 12px', display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-          <WAButton svc={svc} type="intake" isSent={svc.wa_intake_sent === 1} toast={toast} />
-          <WAButton svc={svc} type="ready"  isSent={svc.wa_ready_sent  === 1} toast={toast} />
+          <WAButton uid={uid} svc={svc} type="intake" isSent={svc.wa_intake_sent === 1} toast={toast} />
+          <WAButton uid={uid} svc={svc} type="ready"  isSent={svc.wa_ready_sent  === 1} toast={toast} />
         </div>
 
         <div style={{ padding: '0 12px' }}>
@@ -640,20 +636,110 @@ function DetailScreen({ id, onBack, onDeleted, toast }) {
 
 // ── App root ──────────────────────────────────────────────────────────────────
 export default function App() {
-  const [screen,     setScreen]     = useState('home');
-  const [selectedId, setSelectedId] = useState(null);
-  const [toastMsg,   setToastMsg]   = useState('');
+  const [authState, setAuthState] = useState('loading'); // loading | out | in
+  const [user,       setUser]      = useState(null);
+  const [account,    setAccount]   = useState(null);
+  const [screen,     setScreen]    = useState('home'); // home | add | detail | profile | admin
+  const [selectedId, setSelectedId]= useState(null);
+  const [toastMsg,   setToastMsg]  = useState('');
+  const [exitToast,  setExitToast] = useState('');
 
   const toast = (msg) => { setToastMsg(msg); setTimeout(() => setToastMsg(''), 2800); };
 
-  useEffect(() => { initAutoBackup(exportJSON); }, []);
+  const reloadAccount = useCallback(async () => {
+    if (!user) return;
+    const acc = await getAccount(user.uid);
+    setAccount(acc);
+  }, [user]);
+
+  // Watch Firebase auth state
+  useEffect(() => {
+    if (!isFirebaseConfigured()) { setAuthState('out'); return; }
+    const unsub = watchAuthState(async (u) => {
+      setUser(u);
+      if (u) {
+        const acc = await getAccount(u.uid);
+        setAccount(acc);
+        setAuthState('in');
+      } else {
+        setAccount(null);
+        setAuthState('out');
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Resume auto-backup (scoped to logged in user)
+  useEffect(() => {
+    if (user) initAutoBackup(() => exportJSON(user.uid));
+  }, [user]);
+
+  // Hardware back button handling
+  useEffect(() => {
+    const goBack = () => {
+      if (screen === 'add' || screen === 'detail' || screen === 'admin') { setScreen('home'); return true; }
+      if (screen === 'profile') { setScreen('home'); return true; }
+      return false; // on home — let exit-warning logic run
+    };
+    initBackButton(goBack, () => { setExitToast('Press back again to exit'); setTimeout(() => setExitToast(''), 2000); });
+    return () => removeBackButton();
+  }, [screen]);
+
+  const handleLogout = async () => { await logOut(); setScreen('home'); };
+
+  if (authState === 'loading') {
+    return <div className="loading" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Loading…</div>;
+  }
+
+  if (authState === 'out') {
+    return <AuthScreen onAuthed={() => {}} toast={toast} />;
+  }
+
+  if (!account) {
+    return <div className="loading" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Setting up your account…</div>;
+  }
+
+  if (!isSubscriptionActive(account)) {
+    return <SubscriptionBlocked account={account} onLoggedOut={() => setScreen('home')} />;
+  }
+
+  const uid = user.uid;
 
   return (
     <div style={{ maxWidth: 430, margin: '0 auto', minHeight: '100vh', background: '#fff', position: 'relative' }}>
-      {screen === 'home'   && <div className="screen active"><HomeScreen   onAdd={() => setScreen('add')} onOpen={id => { setSelectedId(id); setScreen('detail'); }} toast={toast} /></div>}
-      {screen === 'add'    && <div className="screen active"><AddScreen    onBack={() => setScreen('home')} onSaved={() => setScreen('home')} toast={toast} /></div>}
-      {screen === 'detail' && <div className="screen active"><DetailScreen id={selectedId} onBack={() => setScreen('home')} onDeleted={() => setScreen('home')} toast={toast} /></div>}
-      <Toast msg={toastMsg} />
+      {screen === 'home' && (
+        <div className="screen active">
+          <HomeScreen
+            uid={uid}
+            onAdd={() => setScreen('add')}
+            onOpen={id => { setSelectedId(id); setScreen('detail'); }}
+            onOpenProfile={() => setScreen('profile')}
+            toast={toast}
+          />
+        </div>
+      )}
+      {screen === 'add' && (
+        <div className="screen active"><AddScreen uid={uid} onBack={() => setScreen('home')} onSaved={() => setScreen('home')} toast={toast} /></div>
+      )}
+      {screen === 'detail' && (
+        <div className="screen active"><DetailScreen uid={uid} id={selectedId} onBack={() => setScreen('home')} onDeleted={() => setScreen('home')} toast={toast} /></div>
+      )}
+      {screen === 'profile' && (
+        <div className="screen active">
+          <ProfileSettings
+            account={account}
+            onBack={() => setScreen('home')}
+            toast={toast}
+            reload={reloadAccount}
+            onOpenAdmin={() => setScreen('admin')}
+            onLogout={handleLogout}
+          />
+        </div>
+      )}
+      {screen === 'admin' && (
+        <div className="screen active"><AdminPanel onBack={() => setScreen('profile')} toast={toast} currentAccount={account} /></div>
+      )}
+      <Toast msg={toastMsg || exitToast} />
     </div>
   );
 }

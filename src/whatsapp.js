@@ -47,39 +47,62 @@ export const WA_CONFIG = {
 // ── Message templates ─────────────────────────────────────────────────────────
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
 
+function getSignature() {
+  try {
+    const saved = localStorage.getItem('shopProfile');
+    if (saved) {
+      const p = JSON.parse(saved);
+      if (p.signature) return p.signature;
+    }
+  } catch {}
+  return 'LapService Team';
+}
+
+function deviceLine(svc) {
+  const type  = svc.deviceType ? `${svc.deviceType} — ` : '';
+  const brand = `${svc.brand || ''} ${svc.model || ''}`.trim();
+  return `${type}${brand}`;
+}
+
 function intakeText(svc) {
   return (
     `Hello ${svc.name}! 👋\n\n` +
-    `Your laptop has been received at our service center.\n\n` +
+    `Your device has been received at our service center.\n\n` +
     `📦 *Service Details:*\n` +
     (svc.jobId ? `• Job ID: *${svc.jobId}*\n` : '') +
-    `• Laptop: ${svc.brand} ${svc.model || ''}\n` +
+    `• Device: ${deviceLine(svc)}\n` +
     `• Issue: ${svc.issue}\n` +
     `• Service type: ${svc.type}\n` +
     `• Date received: ${svc.date}\n` +
     `• Estimated cost: ₹${fmt(svc.estimate)}\n\n` +
-    `We will keep you updated. Thank you for trusting us! 🙏`
+    `We will keep you updated. Thank you for trusting us! 🙏\n\n` +
+    `Regards,\n${getSignature()}`
   );
 }
 
 function readyText(svc) {
+  const parts = (svc.partsReplaced || '').trim();
+  const work  = (svc.workDone || svc.type || '').trim();
   return (
     `Hello ${svc.name}! 🎉\n\n` +
-    `Great news! Your laptop is ready for pickup.\n\n` +
+    `Great news! Your device is ready for pickup.\n\n` +
     `✅ *Repair Summary:*\n` +
     (svc.jobId ? `• Job ID: *${svc.jobId}*\n` : '') +
-    `• Laptop: ${svc.brand} ${svc.model || ''}\n` +
-    `• Work done: ${svc.type}\n` +
+    `• Device: ${deviceLine(svc)}\n` +
+    (work  ? `• Work done: ${work}\n` : '') +
+    (parts ? `• Parts replaced: ${parts}\n` : '') +
     `• Service amount: ₹${fmt(svc.final > 0 ? svc.final : svc.estimate)}\n\n` +
-    `Please visit us to collect your laptop. Thank you! 😊`
+    `Please visit our service center to collect your\n` +
+    `device at your convenience. Thank you for choosing us!\n\n` +
+    `Regards,\n${getSignature()}`
   );
 }
 
 function intakeParams(svc) {
-  return [svc.name, `${svc.brand} ${svc.model || ''}`.trim(), svc.issue, svc.type, svc.date, `₹${fmt(svc.estimate)}`];
+  return [svc.name, deviceLine(svc), svc.issue, svc.type, svc.date, `₹${fmt(svc.estimate)}`];
 }
 function readyParams(svc) {
-  return [svc.name, `${svc.brand} ${svc.model || ''}`.trim(), svc.type, `₹${fmt(svc.final > 0 ? svc.final : svc.estimate)}`];
+  return [svc.name, deviceLine(svc), svc.workDone || svc.type, svc.partsReplaced || '-', `₹${fmt(svc.final > 0 ? svc.final : svc.estimate)}`];
 }
 
 // ── Providers ─────────────────────────────────────────────────────────────────
