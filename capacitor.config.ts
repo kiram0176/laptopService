@@ -7,10 +7,17 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: true,
     backgroundColor: '#ffffff',
+    // Enable edge-to-edge so safe-area-inset-top works correctly
+    captureInput: true,
   },
   server: {
     androidScheme: 'https',
     cleartext: true,
+  },
+  plugins: {
+    EdgeToEdge: {
+      backgroundColor: '#ffffff',
+    },
   },
 };
 

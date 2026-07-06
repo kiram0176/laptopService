@@ -212,13 +212,19 @@ function SummaryTab({ uid, stats, services, loading, fbError, toast }) {
     try { return JSON.parse(localStorage.getItem('shopProfile') || '{}'); } catch { return {}; }
   })();
 
-  const handleExcel = () => {
-    try { generateExcelReport(services, activeMonth, shopProfile); toast('Excel report downloaded!'); }
+  const [exportBusy, setExportBusy] = useState('');
+
+  const handleExcel = async () => {
+    setExportBusy('excel');
+    try { await generateExcelReport(services, activeMonth, shopProfile); toast('Excel report ready!'); }
     catch (e) { toast('Error: ' + e.message); }
+    setExportBusy('');
   };
-  const handlePDF = () => {
-    try { generatePDFReport(services, activeMonth, shopProfile); toast('PDF report downloaded!'); }
+  const handlePDF = async () => {
+    setExportBusy('pdf');
+    try { await generatePDFReport(services, activeMonth, shopProfile); toast('PDF report ready!'); }
     catch (e) { toast('Error: ' + e.message); }
+    setExportBusy('');
   };
 
   if (fbError) return (
@@ -251,11 +257,11 @@ function SummaryTab({ uid, stats, services, loading, fbError, toast }) {
               </select>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn btn-primary" onClick={handleExcel} style={{ flex: 1 }}>
-                <i className="ti ti-file-spreadsheet" aria-hidden="true" /> Excel
+              <button className="btn btn-primary" onClick={handleExcel} disabled={!!exportBusy} style={{ flex: 1 }}>
+                <i className="ti ti-file-spreadsheet" aria-hidden="true" /> {exportBusy === 'excel' ? 'Preparing…' : 'Excel'}
               </button>
-              <button className="btn btn-secondary" onClick={handlePDF} style={{ flex: 1 }}>
-                <i className="ti ti-file-type-pdf" aria-hidden="true" /> PDF
+              <button className="btn btn-secondary" onClick={handlePDF} disabled={!!exportBusy} style={{ flex: 1 }}>
+                <i className="ti ti-file-type-pdf" aria-hidden="true" /> {exportBusy === 'pdf' ? 'Preparing…' : 'PDF'}
               </button>
             </div>
           </div>
@@ -428,7 +434,7 @@ function AddScreen({ uid, onBack, onSaved, toast }) {
   const [jobIdCfg]    = useState(getJobIdConfig());
   const [form, setForm] = useState({
     name: '', phone: '', deviceType: '', brand: '', model: '', serial: '',
-    issue: '', type: 'Hardware repair', estimate: '', notes: '', date: today(),
+    issue: '', type: 'Hardware repair', otherDesc: '', estimate: '', notes: '', date: today(),
   });
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
@@ -445,9 +451,12 @@ function AddScreen({ uid, onBack, onSaved, toast }) {
     if (!form.name || !form.phone || !form.brand || !form.issue) {
       toast('Please fill name, phone, brand & issue'); return;
     }
+    if (form.type === 'Other' && !form.otherDesc.trim()) {
+      toast('Please describe the service type'); return;
+    }
     setSaving(true);
     const jobId = generateJobId(allServices, jobIdCfg);
-    const svc = { id: uid_(), jobId, ...form, estimate: parseFloat(form.estimate) || 0, final: 0, status: 'received' };
+    const svc = { id: uid_(), jobId, ...form, phone: '+91' + form.phone, estimate: parseFloat(form.estimate) || 0, final: 0, status: 'received' };
     await createService(uid, svc);
     try {
       await sendWA(svc, 'intake');
@@ -479,7 +488,17 @@ function AddScreen({ uid, onBack, onSaved, toast }) {
         <div className="card" style={{ margin: '0 0 10px' }}>
           <div className="section-title" style={{ padding: 0, marginBottom: 12 }}>Customer details</div>
           <div className="form-group"><label className="form-label">Customer name *</label><input value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Ravi Kumar" /></div>
-          <div className="form-group"><label className="form-label">WhatsApp number *</label><input value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="+91 98765 43210" /></div>
+          <div className="form-group">
+            <label className="form-label">WhatsApp number *</label>
+            <div className="phone-input-wrap">
+              <span className="phone-prefix">+91</span>
+              <input
+                type="tel" value={form.phone}
+                onChange={e => set('phone', e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="98765 43210" maxLength={10}
+              />
+            </div>
+          </div>
         </div>
 
         <div className="card" style={{ margin: '0 0 10px' }}>
@@ -500,6 +519,16 @@ function AddScreen({ uid, onBack, onSaved, toast }) {
               {types.map(t => <option key={t}>{t}</option>)}
             </select>
           </div>
+          {form.type === 'Other' && (
+            <div className="form-group">
+              <label className="form-label">Describe service type *</label>
+              <input
+                value={form.otherDesc}
+                onChange={e => set('otherDesc', e.target.value)}
+                placeholder="e.g. Virus removal, BIOS update, Port repair…"
+              />
+            </div>
+          )}
           <div className="form-row">
             <div className="form-group"><label className="form-label">Estimated amount (₹)</label><input type="number" value={form.estimate} onChange={e => set('estimate', e.target.value)} placeholder="0" /></div>
             <div className="form-group"><label className="form-label">Received date</label><input type="date" value={form.date} onChange={e => set('date', e.target.value)} /></div>
@@ -517,10 +546,16 @@ function AddScreen({ uid, onBack, onSaved, toast }) {
 
 // ── DetailScreen ──────────────────────────────────────────────────────────────
 function DetailScreen({ uid, id, onBack, onDeleted, toast }) {
-  const [svc,      setSvc]      = useState(null);
-  const [finalAmt, setFinalAmt] = useState('');
-  const [parts,    setParts]    = useState('');
-  const [workDone, setWorkDone] = useState('');
+  const [svc,         setSvc]        = useState(null);
+  const [finalAmt,    setFinalAmt]   = useState('');
+  const [parts,       setParts]      = useState('');
+  const [workDone,    setWorkDone]   = useState('');
+  const [issue,       setIssue]      = useState('');
+  const [serviceType, setServiceType]= useState('');
+  const [otherDesc,   setOtherDesc]  = useState('');
+  const [phone,       setPhone]      = useState(''); // editable phone (digits only, no +91)
+
+  const types = ['Hardware repair','Software / OS fix','Screen replacement','Battery replacement','Keyboard replacement','Motherboard service','Data recovery','Cleaning / Maintenance','Other'];
 
   useEffect(() => {
     if (!isFirebaseConfigured()) return;
@@ -528,16 +563,35 @@ function DetailScreen({ uid, id, onBack, onDeleted, toast }) {
       const found = services.find(s => s.id === id);
       if (found) {
         setSvc(found);
-        setFinalAmt(prev => prev === '' ? (found.final > 0 ? String(found.final) : '') : prev);
-        setParts(prev => prev === '' ? (found.partsReplaced || '') : prev);
-        setWorkDone(prev => prev === '' ? (found.workDone || '') : prev);
+        setFinalAmt(prev   => prev === '' ? (found.final > 0 ? String(found.final) : '') : prev);
+        setParts(prev      => prev === '' ? (found.partsReplaced || '') : prev);
+        setWorkDone(prev   => prev === '' ? (found.workDone || '') : prev);
+        setIssue(prev      => prev === '' ? (found.issue || '') : prev);
+        setServiceType(prev=> prev === '' ? (found.type || 'Hardware repair') : prev);
+        setOtherDesc(prev  => prev === '' ? (found.otherDesc || '') : prev);
+        setPhone(prev      => prev === '' ? ((found.phone || '').replace('+91', '')) : prev);
       }
     });
     return () => unsub();
   }, [uid, id]);
 
   const patch = async (fields) => { await updateService(uid, id, fields); };
-  const handleFinal  = async () => { await patch({ final: parseFloat(finalAmt) || 0, partsReplaced: parts, workDone: workDone }); toast('Updated!'); };
+
+  const handleSaveIssue = async () => {
+    if (!phone || phone.length < 10) { toast('Please enter a valid 10-digit phone number'); return; }
+    await patch({
+      issue,
+      type: serviceType,
+      otherDesc: serviceType === 'Other' ? otherDesc : '',
+      phone: '+91' + phone,
+    });
+    toast('Details updated!');
+  };
+
+  const handleFinal  = async () => {
+    await patch({ final: parseFloat(finalAmt) || 0, partsReplaced: parts, workDone: workDone });
+    toast('Updated!');
+  };
   const handleStatus = async (e) => { await patch({ status: e.target.value }); toast('Status updated!'); };
   const handleDelete = async () => {
     if (!window.confirm('Delete this service entry?')) return;
@@ -567,24 +621,61 @@ function DetailScreen({ uid, id, onBack, onDeleted, toast }) {
         <div className="card">
           <div className="section-title" style={{ padding: 0, marginBottom: 10 }}>Customer</div>
           <div className="detail-row"><span className="detail-key">Name</span><span className="detail-val">{svc.name}</span></div>
-          <div className="detail-row"><span className="detail-key">WhatsApp</span><span className="detail-val" style={{ color: 'var(--accent)' }}>{svc.phone}</span></div>
-          <div className="detail-row"><span className="detail-key">Device</span><span className="detail-val">{svc.deviceType ? svc.deviceType + ' · ' : ''}{svc.brand} {svc.model}</span></div>
+          <div className="form-group" style={{ marginBottom: 0, marginTop: 8 }}>
+            <label className="form-label">WhatsApp number</label>
+            <div className="phone-input-wrap">
+              <span className="phone-prefix">+91</span>
+              <input
+                type="tel" value={phone}
+                onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="98765 43210" maxLength={10}
+              />
+            </div>
+          </div>
+          <div className="detail-row" style={{ marginTop: 8 }}><span className="detail-key">Device</span><span className="detail-val">{svc.deviceType ? svc.deviceType + ' · ' : ''}{svc.brand} {svc.model}</span></div>
           {svc.serial && <div className="detail-row"><span className="detail-key">Serial</span><span className="detail-val">{svc.serial}</span></div>}
         </div>
 
         <div className="card">
-          <div className="section-title" style={{ padding: 0, marginBottom: 10 }}>Issue & work</div>
-          <div className="detail-row"><span className="detail-key">Service type</span><span className="detail-val">{svc.type}</span></div>
-          <div style={{ padding: '9px 0', borderBottom: '1px solid #f0f0f0' }}>
-            <div style={{ fontSize: 13, color: 'var(--text-sec)', marginBottom: 4 }}>Issue reported</div>
-            <div style={{ fontSize: 13, lineHeight: 1.5 }}>{svc.issue}</div>
+          <div className="section-title" style={{ padding: 0, marginBottom: 10 }}>Issue & service details</div>
+
+          <div className="form-group">
+            <label className="form-label">Service type</label>
+            <select value={serviceType} onChange={e => setServiceType(e.target.value)}>
+              {types.map(t => <option key={t}>{t}</option>)}
+            </select>
           </div>
+
+          {serviceType === 'Other' && (
+            <div className="form-group">
+              <label className="form-label">Describe service type *</label>
+              <input
+                value={otherDesc}
+                onChange={e => setOtherDesc(e.target.value)}
+                placeholder="e.g. Virus removal, BIOS update…"
+              />
+            </div>
+          )}
+
+          <div className="form-group">
+            <label className="form-label">Issue reported</label>
+            <textarea
+              rows={3} value={issue}
+              onChange={e => setIssue(e.target.value)}
+              placeholder="Describe the problem…"
+            />
+          </div>
+
           {svc.notes && (
-            <div style={{ paddingTop: 9 }}>
-              <div style={{ fontSize: 13, color: 'var(--text-sec)', marginBottom: 4 }}>Technician notes</div>
+            <div style={{ paddingTop: 4, marginBottom: 8 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-sec)', marginBottom: 4 }}>Technician notes</div>
               <div style={{ fontSize: 13, color: 'var(--text-sec)', lineHeight: 1.5 }}>{svc.notes}</div>
             </div>
           )}
+
+          <button className="btn btn-primary" onClick={handleSaveIssue}>
+            <i className="ti ti-check" aria-hidden="true" /> Save changes
+          </button>
         </div>
 
         <div className="card">

@@ -14,7 +14,14 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-body { background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.5; }
+body {
+  background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.5;
+  /* Prevent content going under Android status bar */
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
 
 input, textarea, select {
   width: 100%;
@@ -90,7 +97,11 @@ button:active { transform: scale(0.97); }
 .scroll-area { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 
 .form-group { margin-bottom: 13px; }
-.form-label { font-size: 12px; color: var(--text-sec); font-weight: 500; margin-bottom: 5px; display: block; }
+.phone-input-wrap { display: flex; align-items: center; border: 1.5px solid #e0e0e0; border-radius: 10px; overflow: hidden; background: #fff; }
+.phone-input-wrap:focus-within { border-color: var(--accent); }
+.phone-prefix { padding: 0 10px; font-size: 14px; color: #333; font-weight: 500; background: #f5f5f5; border-right: 1.5px solid #e0e0e0; height: 44px; display: flex; align-items: center; white-space: nowrap; }
+.phone-input-wrap input { border: none !important; border-radius: 0 !important; flex: 1; outline: none; padding: 0 12px; height: 44px; font-size: 14px; background: transparent; }
+.phone-input-wrap input:focus { box-shadow: none !important; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 .section-title {
