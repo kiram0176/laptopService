@@ -117,3 +117,53 @@ export async function exportCSV(uid) {
   }).join(','));
   return [headers.join(','), ...rows].join('\n');
 }
+
+// ── Vendor management (per shop) ─────────────────────────────────────────────
+const vendorsCol = (uid) => collection(getDB(), 'shops', uid, 'vendors');
+const vendorDoc  = (uid, id) => doc(getDB(), 'shops', uid, 'vendors', id);
+
+export async function getVendors(uid) {
+  const snap = await getDocs(query(vendorsCol(uid), orderBy('created_at', 'asc')));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+export async function createVendor(uid, vendor) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  await setDoc(vendorDoc(uid, id), { ...vendor, id, created_at: serverTimestamp() });
+  return id;
+}
+export async function updateVendor(uid, id, fields) {
+  await updateDoc(vendorDoc(uid, id), fields);
+}
+export async function deleteVendor(uid, id) {
+  await deleteDoc(vendorDoc(uid, id));
+}
+export function subscribeToVendors(uid, callback, onError) {
+  const q = query(vendorsCol(uid), orderBy('created_at', 'asc'));
+  return onSnapshot(q,
+    snap => callback(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+    err  => { if (onError) onError(err); }
+  );
+}
+
+// ── Outsource entries (per shop) ──────────────────────────────────────────────
+const outsourceCol = (uid) => collection(getDB(), 'shops', uid, 'outsource');
+const outsourceDoc = (uid, id) => doc(getDB(), 'shops', uid, 'outsource', id);
+
+export function subscribeToOutsource(uid, callback, onError) {
+  const q = query(outsourceCol(uid), orderBy('created_at', 'desc'));
+  return onSnapshot(q,
+    snap => callback(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+    err  => { if (onError) onError(err); }
+  );
+}
+export async function createOutsource(uid, entry) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  await setDoc(outsourceDoc(uid, id), { ...entry, id, created_at: serverTimestamp() });
+  return id;
+}
+export async function updateOutsource(uid, id, fields) {
+  await updateDoc(outsourceDoc(uid, id), fields);
+}
+export async function deleteOutsource(uid, id) {
+  await deleteDoc(outsourceDoc(uid, id));
+}
